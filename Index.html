@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Lock In" />
+  <meta name="theme-color" content="#090d16" />
+  <title>LOCK IN // MAR 1</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; }
+    body {
+      background-color: #090d16;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      overscroll-behavior-y: none;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    input, select, textarea { font-size: 16px !important; }
+    ::-webkit-scrollbar { display: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    const EXERCISES = [
+      { id: 'db-flat-press', name: 'Dumbbell Flat Bench Press', category: 'Chest', met: 6.0, defaultWeight: 18 },
+      { id: 'db-incline-press', name: 'Dumbbell Incline Press', category: 'Chest', met: 6.0, defaultWeight: 16 },
+      { id: 'db-chest-fly', name: 'Dumbbell Chest Fly', category: 'Chest', met: 5.0, defaultWeight: 12 },
+      { id: 'pushups', name: 'Push-Ups (Bodyweight)', category: 'Chest', met: 5.5, defaultWeight: 0 },
+      { id: 'db-shoulder-press', name: 'Dumbbell Overhead Press', category: 'Shoulders', met: 5.5, defaultWeight: 14 },
+      { id: 'db-lateral-raise', name: 'Dumbbell Lateral Raises', category: 'Shoulders', met: 4.5, defaultWeight: 8 },
+      { id: 'db-row', name: 'Single-Arm Dumbbell Row', category: 'Back', met: 5.5, defaultWeight: 20 },
+      { id: 'db-bicep-curl', name: 'Dumbbell Bicep Curls', category: 'Arms', met: 4.5, defaultWeight: 12 },
+      { id: 'db-tricep-ext', name: 'Overhead Tricep Extension', category: 'Arms', met: 4.5, defaultWeight: 14 },
+      { id: 'db-goblet-squat', name: 'Dumbbell Goblet Squat', category: 'Legs', met: 6.5, defaultWeight: 22 },
+      { id: 'db-rdl', name: 'Dumbbell Romanian Deadlift', category: 'Legs', met: 6.0, defaultWeight: 22 },
+      { id: 'incline-walk', name: 'Incline Treadmill Walk (15m)', category: 'Cardio', met: 6.5, defaultWeight: 0, isCardio: true },
+      { id: 'outdoor-run', name: 'Steady Run / Jog (20m)', category: 'Cardio', met: 8.5, defaultWeight: 0, isCardio: true }
+    ];
+
+    const QUICK_STAPLES = [
+      { name: 'Myprotein Clear Whey (1 Scoop)', calories: 88, protein: 20, carbs: 1, fats: 0 },
+      { name: 'Impact Whey Shake (1 Scoop)', calories: 114, protein: 21, carbs: 2, fats: 2 },
+      { name: '3 Scrambled Eggs + 1 Pita', calories: 385, protein: 24, carbs: 36, fats: 15 },
+      { name: 'Chicken Breast (180g) & Rice (150g)', calories: 495, protein: 56, carbs: 45, fats: 7 },
+      { name: '2 Chicken Sausages + 2 Eggs', calories: 410, protein: 32, carbs: 6, fats: 28 },
+      { name: 'Gluten-Free Chicken Wrap', calories: 440, protein: 38, carbs: 42, fats: 12 }
+    ];
+
+    const getDateKey = (dateObj = new Date()) => {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    const formatDisplayDate = (dateStr) => {
+      const todayStr = getDateKey(new Date());
+      const yest = new Date();
+      yest.setDate(yest.getDate() - 1);
+      if (dateStr === todayStr) return 'Today';
+      if (dateStr === getDateKey(yest)) return 'Yesterday';
+      const [y, m, d] = dateStr.split('-').map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+    };
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('today');
+      const [selectedDate, setSelectedDate] = useState(getDateKey());
+      const [apiKey, setApiKey] = useState(() => localStorage.getItem('lockin_gemini_key') || '');
+      const [showSettings, setShowSettings] = useState(() => !localStorage.getItem('lockin_gemini_key'));
+
+      const [profile, setProfile] = useState(() => {
+        const saved = localStorage.getItem('lockin_profile');
+        return saved ? JSON.parse(saved) : {
+          targetCalories: 1850,
+          targetProtein: 140,
+          currentWeight: 70.0,
+          startWeight: 70.0,
+          goalDate: '2027-03-01'
+        };
+      });
+
+      const [logsByDate, setLogsByDate] = useState(() => {
+        const saved = localStorage.getItem('lockin_logs');
+        return saved ? JSON.parse(saved) : {};
+      });
+
+      const [weightHistory, setWeightHistory] = useState(() => {
+        const saved = localStorage.getItem('lockin_weights');
+        return saved ? JSON.parse(saved) : [{ date: getDateKey(), weight: 70.0 }];
+      });
+
+      // AI Scanner States
+      const [mealText, setMealText] = useState('');
+      const [mealImage, setMealImage] = useState(null);
+      const [mealImageMime, setMealImageMime] = useState('image/jpeg');
+      const [isAnalyzing, setIsAnalyzing] = useState(false);
+      const [aiError, setAiError] = useState('');
+      const [draftMeal, setDraftMeal] = useState(null);
+      const [portionMultiplier, setPortionMultiplier] = useState(1);
+      const fileInputRef = useRef(null);
+
+      // Workout States
+      const [selectedExerciseId, setSelectedExerciseId] = useState(EXERCISES[0].id);
+      const [customExerciseName, setCustomExerciseName] = useState('');
+      const [weightKg, setWeightKg] = useState(18);
+      const [sets, setSets] = useState(3);
+      const [reps, setReps] = useState(10);
+
+      // Coach Wrap-up States
+      const [coachAdvice, setCoachAdvice] = useState('');
+      const [isGeneratingCoach, setIsGeneratingCoach] = useState(false);
+
+      // Modals
+      const [showWeightModal, setShowWeightModal] = useState(false);
+      const [newWeightInput, setNewWeightInput] = useState('70.0');
+
+      useEffect(() => {
+        localStorage.setItem('lockin_profile', JSON.stringify(profile));
+      }, [profile]);
+
+      useEffect(() => {
+        localStorage.setItem('lockin_logs', JSON.stringify(logsByDate));
+      }, [logsByDate]);
+
+      useEffect(() => {
+        localStorage.setItem('lockin_weights', JSON.stringify(weightHistory));
+      }, [weightHistory]);
+
+      const saveApiKey = (val) => {
+        const trimmed = val.trim();
+        setApiKey(trimmed);
+        localStorage.setItem('lockin_gemini_key', trimmed);
+      };
+
+      const currentDayLog = logsByDate[selectedDate] || { meals: [], workouts: [] };
+
+      const totals = useMemo(() => {
+        const foodCals = currentDayLog.meals.reduce((acc, m) => acc + (Number(m.calories) || 0), 0);
+        const protein = currentDayLog.meals.reduce((acc, m) => acc + (Number(m.protein) || 0), 0);
+        const carbs = currentDayLog.meals.reduce((acc, m) => acc + (Number(m.carbs) || 0), 0);
+        const fats = currentDayLog.meals.reduce((acc, m) => acc + (Number(m.fats) || 0), 0);
+        const workoutBurn = currentDayLog.workouts.reduce((acc, w) => acc + (Number(w.caloriesBurned) || 0), 0);
+        const remainingCals = profile.targetCalories - foodCals;
+        const remainingProtein = Math.max(0, profile.targetProtein - protein);
+        return { foodCals, protein, carbs, fats, workoutBurn, remainingCals, remainingProtein };
+      }, [currentDayLog, profile]);
+
+      const daysLeft = useMemo(() => {
+        const now = new Date();
+        const [gy, gm, gd] = profile.goalDate.split('-').map(Number);
+        const target = new Date(gy, gm - 1, gd);
+        const diff = Math.ceil((target - now) / (1000 * 60 * 60 * 24));
+        return Math.max(0, diff);
+      }, [profile.goalDate]);
+
+      const shiftDate = (delta) => {
+        const [y, m, d] = selectedDate.split('-').map(Number);
+        const dt = new Date(y, m - 1, d + delta);
+        setSelectedDate(getDateKey(dt));
+        setCoachAdvice('');
+      };
+
+      const addMealToLog = (meal) => {
+        const entry = {
+          id: Date.now().toString(),
+          name: meal.name,
+          calories: Math.round(meal.calories),
+          protein: Math.round(meal.protein),
+          carbs: Math.round(meal.carbs || 0),
+          fats: Math.round(meal.fats || 0),
+          time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+        };
+        setLogsByDate(prev => ({
+          ...prev,
+          [selectedDate]: {
+            ...currentDayLog,
+            meals: [entry, ...currentDayLog.meals]
+          }
+        }));
+      };
+
+      const deleteMeal = (id) => {
+        setLogsByDate(prev => ({
+          ...prev,
+          [selectedDate]: {
+            ...currentDayLog,
+            meals: currentDayLog.meals.filter(m => m.id !== id)
+          }
+        }));
+      };
+
+      const handleImageUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setMealImageMime(file.type || 'image/jpeg');
+        const reader = new FileReader();
+        reader.onload = () => {
+          setMealImage(reader.result);
+        };
+        reader.readAsDataURL(file);
+      };
+
+      const analyzeFoodWithAI = async () => {
+        if (!apiKey) {
+          setShowSettings(true);
+          setAiError('Paste your Gemini API key in Settings first.');
+          return;
+        }
+        if (!mealText.trim() && !mealImage) {
+          setAiError('Take a photo of your food or type what you ate.');
+          return;
+        }
+
+        setIsAnalyzing(true);
+        setAiError('');
+        setDraftMeal(null);
+        setPortionMultiplier(1);
+
+        try {
+          const parts = [
+            {
+              text: `You are an expert UK sports nutritionist. Analyze this meal (photo and/or description) and estimate realistic UK portion calories and macros.
+Description provided: "${mealText.trim() || 'See attached food image'}"
+Return ONLY valid JSON with no markdown backticks, matching this exact schema:
+{"name": "Short clean meal title", "calories": number, "protein": number, "carbs": number, "fats": number, "breakdown": "1 short sentence explaining the portion & macro estimate"}`
+            }
+          ];
+
+          if (mealImage) {
+            const base64Data = mealImage.split(',')[1];
+            parts.push({
+              inline_data: {
+                mime_type: mealImageMime,
+                data: base64Data
+              }
+            });
+          }
+
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts }],
+                generationConfig: { temperature: 0.2 }
+              })
+            }
+          );
+
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error?.message || 'Gemini API error');
+          }
+
+          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const cleaned = rawText.replace(/```json|```/gi, '').trim();
+          const parsed = JSON.parse(cleaned);
+          setDraftMeal(parsed);
+        } catch (err) {
+          setAiError(err.message || 'Could not analyze food. Check your API key or try again.');
+        } finally {
+          setIsAnalyzing(false);
+        }
+      };
+
+      const confirmDraftMeal = () => {
+        if (!draftMeal) return;
+        addMealToLog({
+          name: portionMultiplier !== 1 ? `${draftMeal.name} (${portionMultiplier}x)` : draftMeal.name,
+          calories: draftMeal.calories * portionMultiplier,
+          protein: draftMeal.protein * portionMultiplier,
+          carbs: draftMeal.carbs * portionMultiplier,
+          fats: draftMeal.fats * portionMultiplier
+        });
+        setDraftMeal(null);
+        setMealText('');
+        setMealImage(null);
+        setActiveTab('today');
+      };
+
+      const selectedExercise = EXERCISES.find(e => e.id === selectedExerciseId) || EXERCISES[0];
+
+      const estimatedWorkoutBurn = useMemo(() => {
+        const bw = profile.currentWeight || 70;
+        if (selectedExercise.isCardio) {
+          const mins = sets * 10;
+          return Math.round((selectedExercise.met * 3.5 * bw / 200) * mins);
+        }
+        const mins = Math.max(4, sets * 2.2);
+        const loadFactor = 1 + (weightKg / 60);
+        return Math.round((selectedExercise.met * loadFactor * 3.5 * bw / 200) * mins);
+      }, [selectedExercise, sets, weightKg, profile.currentWeight]);
+
+      const previousBest = useMemo(() => {
+        let best = null;
+        Object.values(logsByDate).forEach(day => {
+          (day.workouts || []).forEach(w => {
+            if (w.exerciseId === selectedExerciseId) {
+              if (!best || w.weightKg > best.weightKg || (w.weightKg === best.weightKg && w.reps > best.reps)) {
+                best = w;
+              }
+            }
+          });
+        });
+        return best;
+      }, [logsByDate, selectedExerciseId]);
+
+      const logWorkout = () => {
+        const title = selectedExerciseId === 'custom' && customExerciseName.trim()
+          ? customExerciseName.trim()
+          : selectedExercise.name;
+
+        const entry = {
+          id: Date.now().toString(),
+          exerciseId: selectedExerciseId,
+          name: title,
+          weightKg: selectedExercise.isCardio ? 0 : weightKg,
+          sets,
+          reps,
+          caloriesBurned: estimatedWorkoutBurn
+        };
+
+        setLogsByDate(prev => ({
+          ...prev,
+          [selectedDate]: {
+            ...currentDayLog,
+            workouts: [entry, ...currentDayLog.workouts]
+          }
+        }));
+        setActiveTab('today');
+      };
+
+      const deleteWorkout = (id) => {
+        setLogsByDate(prev => ({
+          ...prev,
+          [selectedDate]: {
+            ...currentDayLog,
+            workouts: currentDayLog.workouts.filter(w => w.id !== id)
+          }
+        }));
+      };
+
+      const generateAICoachWrapUp = async () => {
+        if (!apiKey) {
+          setShowSettings(true);
+          return;
+        }
+        setIsGeneratingCoach(true);
+        try {
+          const mealsSummary = currentDayLog.meals.length
+            ? currentDayLog.meals.map(m => `${m.name} (${m.calories}kcal, ${m.protein}g P)`).join(', ')
+            : 'Nothing logged yet';
+          const workoutsSummary = currentDayLog.workouts.length
+            ? currentDayLog.workouts.map(w => `${w.name} ${w.weightKg ? w.weightKg + 'kg' : ''} ${w.sets}x${w.reps}`).join(', ')
+            : 'Rest day / none logged';
+
+          const prompt = `You are a blunt, supportive UK fitness & body-recomp coach for a 22yo male (70kg, 5'10", goal: lose chest and belly fat before March 1st while keeping muscle).
+Daily target: ${profile.targetCalories} kcal, ${profile.targetProtein}g protein.
+Today's intake so far: ${totals.foodCals} kcal, ${totals.protein}g protein, ${totals.carbs}g carbs, ${totals.fats}g fats.
+Remaining: ${totals.remainingCals} kcal, ${totals.remainingProtein}g protein.
+Meals eaten: ${mealsSummary}.
+Workouts: ${workoutsSummary} (~${totals.workoutBurn} kcal burned).
+Note: User avoids gluten, beans, lentils, and yoghurt.
+Give a crisp 3-sentence end-of-day status check and exact food/shake recommendation to finish the day right.`;
+
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.4 }
+              })
+            }
+          );
+          const data = await res.json();
+          const text = data.candidates?.[0]?.content?.parts?.[0]?.text || 'Stay on target and hit your protein goal.';
+          setCoachAdvice(text.trim());
+        } catch (e) {
+          setCoachAdvice('Could not reach AI Coach right now—check your API key in Settings.');
+        } finally {
+          setIsGeneratingCoach(false);
+        }
+      };
+
+      const logNewWeight = () => {
+        const w = parseFloat(newWeightInput);
+        if (isNaN(w) || w < 40 || w > 200) return;
+        setProfile(prev => ({ ...prev, currentWeight: w }));
+        setWeightHistory(prev => {
+          const filtered = prev.filter(item => item.date !== selectedDate);
+          return [...filtered, { date: selectedDate, weight: w }].sort((a, b) => a.date.localeCompare(b.date));
+        });
+        setShowWeightModal(false);
+      };
+
+      // Last 7 days KPIs
+      const last7Days = useMemo(() => {
+        const arr = [];
+        for (let i = 6; i >= 0; i--) {
+          const d = new Date();
+          d.setDate(d.getDate() - i);
+          const key = getDateKey(d);
+          const log = logsByDate[key] || { meals: [], workouts: [] };
+          const cals = log.meals.reduce((s, m) => s + (m.calories || 0), 0);
+          const prot = log.meals.reduce((s, m) => s + (m.protein || 0), 0);
+          arr.push({
+            date: key,
+            label: d.toLocaleDateString('en-GB', { weekday: 'narrow' }),
+            cals,
+            prot,
+            hasWorkout: log.workouts.length > 0
+          });
+        }
+        return arr;
+      }, [logsByDate]);
+
+      const calPct = Math.min(100, Math.round((totals.foodCals / profile.targetCalories) * 100));
+      const protPct = Math.min(100, Math.round((totals.protein / profile.targetProtein) * 100));
+
+      return (
+        <div className="min-h-screen bg-[#090d16] text-slate-100 pb-28 max-w-md mx-auto relative">
+          {/* Top Header */}
+          <header className="sticky top-0 z-20 bg-[#090d16]/90 backdrop-blur-md border-b border-slate-800/80 px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold">
+                ⚡
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-extrabold tracking-tight text-sm text-white">LOCK IN // MAR 1</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    {daysLeft}D LEFT
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {apiKey ? '● AI Ready' : '○ API Key Needed'} • {profile.currentWeight.toFixed(1)}kg
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowSettings(!showSettings)}
+              className={`p-2 rounded-lg border text-xs font-semibold transition ${
+                !apiKey
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 animate-pulse'
+                  : 'bg-slate-800/80 border-slate-700 text-slate-300'
+              }`}
+            >
+              ⚙️ Settings
+            </button>
+          </header>
+
+          {/* Settings Drawer */}
+          {showSettings && (
+            <div className="mx-4 mt-3 p-4 rounded-2xl bg-slate-900 border border-slate-700 shadow-xl space-y-3">
+              <div className="flex justify-between items-center">
+                <h3 className="text-sm font-bold text-white">App & AI Configuration</h3>
+                <button onClick={() => setShowSettings(false)} className="text-xs text-slate-400 hover:text-white">Done ✕</button>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 uppercase mb-1">
+                  Gemini API Key (Saved Privately on Phone)
+                </label>
+                <input
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => saveApiKey(e.target.value)}
+                  placeholder="Paste AIza... key here"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Daily Kcal Target</label>
+                  <input
+                    type="number"
+                    value={profile.targetCalories}
+                    onChange={(e) => setProfile({ ...profile, targetCalories: Number(e.target.value) || 1850 })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Protein Target (g)</label>
+                  <input
+                    type="number"
+                    value={profile.targetProtein}
+                    onChange={(e) => setProfile({ ...profile, targetProtein: Number(e.target.value) || 140 })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-sm text-white"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Date Bar */}
+          <div className="flex items-center justify-between px-6 py-2.5 border-b border-slate-800/50 text-sm">
+            <button onClick={() => shiftDate(-1)} className="p-1.5 text-slate-400 hover:text-white">‹</button>
+            <span className="font-semibold text-slate-200">📅 {formatDisplayDate(selectedDate)}</span>
+            <button
+              onClick={() => shiftDate(1)}
+              disabled={selectedDate === getDateKey()}
+              className="p-1.5 text-slate-400 hover:text-white disabled:opacity-30"
+            >
+              ›
+            </button>
+          </div>
+
+          {/* TAB 1: TODAY */}
+          {activeTab === 'today' && (
+            <div className="p-4 space-y-4">
+              {/* Main Budget Card */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <div className="flex justify-between items-end">
+                  <div>
+                    <p className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">Daily Recomp Budget</p>
+                    <div className="flex items-baseline gap-1.5 mt-0.5">
+                      <span className="text-3xl font-black text-white">{totals.foodCals}</span>
+                      <span className="text-sm text-slate-400">/ {profile.targetCalories} kcal</span>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">Remaining</p>
+                    <p className={`text-lg font-extrabold ${totals.remainingCals < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      {totals.remainingCals} kcal
+                    </p>
+                  </div>
+                </div>
+
+                <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      totals.remainingCals < 0 ? 'bg-rose-500' : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${calPct}%` }}
+                  />
+                </div>
+
+                {/* Protein Sub-Card */}
+                <div className="bg-slate-950/80 border border-slate-800/80 rounded-xl p-3 space-y-2">
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="font-semibold text-sky-400">🛡️ Protein Lock-In (Muscle Sparing)</span>
+                    <span className="font-bold text-white">{totals.protein}g / {profile.targetProtein}g</span>
+                  </div>
+                  <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div className="h-full bg-sky-400 rounded-full transition-all duration-500" style={{ width: `${protPct}%` }} />
+                  </div>
+                  <div className="flex justify-between text-[11px] text-slate-400 pt-0.5">
+                    <span>Carbs: {totals.carbs}g</span>
+                    <span>Fats: {totals.fats}g</span>
+                    <span className="text-sky-300 font-medium">{totals.remainingProtein}g protein left</span>
+                  </div>
+                </div>
+
+                {/* 3 Mini KPI Tiles */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-slate-950/70 border border-slate-800/70 rounded-xl p-2.5">
+                    <p className="text-[10px] text-slate-400">🔥 Workout Burn</p>
+                    <p className="text-sm font-bold text-orange-400 mt-0.5">-{totals.workoutBurn} kcal</p>
+                  </div>
+                  <div className="bg-slate-950/70 border border-slate-800/70 rounded-xl p-2.5">
+                    <p className="text-[10px] text-slate-400">📈 Net Intake</p>
+                    <p className="text-sm font-bold text-emerald-400 mt-0.5">{totals.foodCals - totals.workoutBurn} kcal</p>
+                  </div>
+                  <button
+                    onClick={() => { setNewWeightInput(profile.currentWeight.toString()); setShowWeightModal(true); }}
+                    className="bg-slate-950/70 border border-slate-800/70 rounded-xl p-2.5 text-left hover:border-slate-600"
+                  >
+                    <p className="text-[10px] text-slate-400">⚖️ Weight ✎</p>
+                    <p className="text-sm font-bold text-white mt-0.5">{profile.currentWeight.toFixed(1)} kg</p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Smart Coach Card */}
+              <div className="bg-gradient-to-br from-slate-900 to-emerald-950/30 border border-emerald-500/30 rounded-2xl p-4 space-y-2.5">
+                <div className="flex justify-between items-center">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 uppercase">
+                    {totals.foodCals === 0 ? 'Ready to Lock In' : totals.remainingProtein > 30 ? 'Protein Priority' : 'On Track'}
+                  </span>
+                  <button
+                    onClick={generateAICoachWrapUp}
+                    disabled={isGeneratingCoach}
+                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30"
+                  >
+                    {isGeneratingCoach ? 'Thinking...' : '✨ AI Day Wrap-Up'}
+                  </button>
+                </div>
+
+                {coachAdvice ? (
+                  <p className="text-xs text-slate-200 leading-relaxed">{coachAdvice}</p>
+                ) : (
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {totals.foodCals === 0
+                      ? 'Start your day with 30g+ protein to control hunger and protect lean muscle while cutting chest & belly fat.'
+                      : totals.remainingProtein > 25 && totals.remainingCals < 350
+                      ? `Tight calorie room (${totals.remainingCals} kcal left) with ${totals.remainingProtein}g protein to go—a Clear Whey or Impact Whey shake is your cleanest move.`
+                      : `You have ${totals.remainingCals} kcal and ${totals.remainingProtein}g protein left today. Keep meals lean and high-protein.`}
+                  </p>
+                )}
+
+                {totals.remainingProtein >= 15 && totals.remainingCals >= 90 && (
+                  <button
+                    onClick={() => addMealToLog(QUICK_STAPLES[0])}
+                    className="w-full py-2 rounded-xl bg-slate-800/90 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-sky-300"
+                  >
+                    + Quick Log Clear Whey Shake (88 kcal • 20g Protein)
+                  </button>
+                )}
+              </div>
+
+              {/* Logged Meals */}
+              <div className="space-y-2">
+                <div className="flex justify-between items-center">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Meals Logged ({currentDayLog.meals.length})</h3>
+                  <button onClick={() => setActiveTab('scan')} className="text-xs font-semibold text-emerald-400">+ Add Food</button>
+                </div>
+                {currentDayLog.meals.length === 0 ? (
+                  <div className="text-center py-6 bg-slate-900/40 border border-dashed border-slate-800 rounded-2xl text-xs text-slate-500">
+                    No food logged yet. Tap AI Scan to snap or type a meal.
+                  </div>
+                ) : (
+                  currentDayLog.meals.map(m => (
+                    <div key={m.id} className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex justify-between items-center">
+                      <div>
+                        <p className="text-sm font-semibold text-white">{m.name}</p>
+                        <p className="text-xs text-slate-400">
+                          <span className="text-emerald-400 font-semibold">{m.calories} kcal</span> •{' '}
+                          <span className="text-sky-400 font-semibold">{m.protein}g P</span> • {m.carbs}g C • {m.fats}g F
+                        </p>
+                      </div>
+                      <button onClick={() => deleteMeal(m.id)} className="text-slate-500 hover:text-rose-400 p-1.5 text-xs">✕</button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Logged Workouts */}
+              <div className="space-y-2">
+                <div className="flex justify-between items-center">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Training ({currentDayLog.workouts.length})</h3>
+                  <button onClick={() => setActiveTab('workout')} className="text-xs font-semibold text-orange-400">+ Log Session</button>
+                </div>
+                {currentDayLog.workouts.map(w => (
+                  <div key={w.id} className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex justify-between items-center">
+                    <div>
+                      <p className="text-sm font-semibold text-white">{w.name}</p>
+                      <p className="text-xs text-slate-400">
+                        {w.weightKg > 0 ? `${w.weightKg}kg • ` : ''}{w.sets} sets × {w.reps} reps •{' '}
+                        <span className="text-orange-400 font-semibold">-{w.caloriesBurned} kcal</span>
+                      </p>
+                    </div>
+                    <button onClick={() => deleteWorkout(w.id)} className="text-slate-500 hover:text-rose-400 p-1.5 text-xs">✕</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: AI MEAL SCANNER */}
+          {activeTab === 'scan' && (
+            <div className="p-4 space-y-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h2 className="text-base font-bold text-white">📸 AI Meal & Macro Scanner</h2>
+                <p className="text-xs text-slate-400">
+                  Snap a photo of your plate or type what you ate (e.g. "1 pita bread and 3 scrambled eggs").
+                </p>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleImageUpload}
+                  className="hidden"
+                />
+
+                {mealImage ? (
+                  <div className="relative rounded-xl overflow-hidden border border-slate-700">
+                    <img src={mealImage} alt="Meal preview" className="w-full h-48 object-cover" />
+                    <button
+                      onClick={() => setMealImage(null)}
+                      className="absolute top-2 right-2 bg-slate-950/80 text-white text-xs px-2.5 py-1 rounded-lg"
+                    >
+                      Remove Photo
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full py-6 border-2 border-dashed border-slate-700 hover:border-emerald-500/60 rounded-xl flex flex-col items-center justify-center gap-1.5 text-slate-300 bg-slate-950/50"
+                  >
+                    <span className="text-2xl">📷</span>
+                    <span className="text-xs font-semibold">Take Photo or Choose from Library</span>
+                  </button>
+                )}
+
+                <textarea
+                  rows="2"
+                  value={mealText}
+                  onChange={(e) => setMealText(e.target.value)}
+                  placeholder="Optional description: e.g., 1 pita and 3 scrambled eggs with a bit of butter..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+
+                {aiError && <p className="text-xs text-rose-400 font-medium">{aiError}</p>}
+
+                <button
+                  onClick={analyzeFoodWithAI}
+                  disabled={isAnalyzing}
+                  className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition disabled:opacity-50"
+                >
+                  {isAnalyzing ? '✨ Calculating Calories & Protein...' : '✨ Analyze Food with AI'}
+                </button>
+              </div>
+
+              {/* Draft Result Card */}
+              {draftMeal && (
+                <div className="bg-slate-900 border-2 border-emerald-500/50 rounded-2xl p-4 space-y-3">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-emerald-400">AI Estimate</span>
+                      <h3 className="text-base font-bold text-white">{draftMeal.name}</h3>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xl font-black text-emerald-400">{Math.round(draftMeal.calories * portionMultiplier)} kcal</p>
+                      <p className="text-xs font-bold text-sky-400">{Math.round(draftMeal.protein * portionMultiplier)}g protein</p>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300">{draftMeal.breakdown}</p>
+                  <div className="flex gap-1.5">
+                    {[0.5, 0.75, 1, 1.25, 1.5, 2].map(mult => (
+                      <button
+                        key={mult}
+                        onClick={() => setPortionMultiplier(mult)}
+                        className={`flex-1 py-1.5 rounded-lg text-xs font-bold border ${
+                          portionMultiplier === mult
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-500'
+                            : 'bg-slate-950 text-slate-300 border-slate-800'
+                        }`}
+                      >
+                        {mult}x
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={confirmDraftMeal}
+                    className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm"
+                  >
+                    ✓ Add to Today's Log
+                  </button>
+                </div>
+              )}
+
+              {/* 1-Tap Staples */}
+              <div className="space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">1-Tap Cut Staples</h3>
+                <div className="grid grid-cols-1 gap-2">
+                  {QUICK_STAPLES.map((item, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => { addMealToLog(item); setActiveTab('today'); }}
+                      className="bg-slate-900/70 hover:bg-slate-900 border border-slate-800 rounded-xl p-3 flex justify-between items-center text-left"
+                    >
+                      <div>
+                        <p className="text-xs font-semibold text-white">{item.name}</p>
+                        <p className="text-[11px] text-slate-400">{item.calories} kcal • {item.protein}g protein</p>
+                      </div>
+                      <span className="text-emerald-400 font-bold text-sm">+</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: WORKOUT LOGGER */}
+          {activeTab === 'workout' && (
+            <div className="p-4 space-y-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+                <div className="flex justify-between items-center">
+                  <h2 className="text-base font-bold text-white">🏋️ Log Lift / Cardio</h2>
+                  {previousBest && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-orange-500/20 text-orange-300">
+                      Best: {previousBest.weightKg}kg × {previousBest.reps}
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Exercise</label>
+                  <select
+                    value={selectedExerciseId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setSelectedExerciseId(id);
+                      const found = EXERCISES.find(ex => ex.id === id);
+                      if (found) setWeightKg(found.defaultWeight);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-white"
+                  >
+                    {EXERCISES.map(ex => (
+                      <option key={ex.id} value={ex.id}>{ex.category}: {ex.name}</option>
+                    ))}
+                    <option value="custom">+ Custom Exercise</option>
+                  </select>
+                </div>
+
+                {selectedExerciseId === 'custom' && (
+                  <input
+                    type="text"
+                    value={customExerciseName}
+                    onChange={(e) => setCustomExerciseName(e.target.value)}
+                    placeholder="Enter exercise name..."
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-sm text-white"
+                  />
+                )}
+
+                {!selectedExercise.isCardio && (
+                  <div>
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-slate-400">Dumbbell / Load Weight (kg)</span>
+                      <span className="font-bold text-white">{weightKg} kg</span>
+                    </div>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {[8, 10, 12, 14, 16, 18, 20, 22].map(w => (
+                        <button
+                          key={w}
+                          onClick={() => setWeightKg(w)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                            weightKg === w
+                              ? 'bg-orange-500 text-slate-950 border-orange-500'
+                              : 'bg-slate-950 text-slate-300 border-slate-800'
+                          }`}
+                        >
+                          {w}kg
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                    <p className="text-[11px] text-slate-400 mb-1">{selectedExercise.isCardio ? 'Blocks (×10m)' : 'Sets'}</p>
+                    <div className="flex items-center justify-between">
+                      <button onClick={() => setSets(Math.max(1, sets - 1))} className="w-8 h-8 rounded-lg bg-slate-800 font-bold">-</button>
+                      <span className="text-lg font-black">{sets}</span>
+                      <button onClick={() => setSets(sets + 1)} className="w-8 h-8 rounded-lg bg-slate-800 font-bold">+</button>
+                    </div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                    <p className="text-[11px] text-slate-400 mb-1">{selectedExercise.isCardio ? 'Intensity (1-10)' : 'Reps / Set'}</p>
+                    <div className="flex items-center justify-between">
+                      <button onClick={() => setReps(Math.max(1, reps - 1))} className="w-8 h-8 rounded-lg bg-slate-800 font-bold">-</button>
+                      <span className="text-lg font-black">{reps}</span>
+                      <button onClick={() => setReps(reps + 1)} className="w-8 h-8 rounded-lg bg-slate-800 font-bold">+</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-orange-500/10 border border-orange-500/30 rounded-xl p-3 flex justify-between items-center">
+                  <span className="text-xs text-slate-300">Estimated Active Burn</span>
+                  <span className="text-base font-black text-orange-400">~{estimatedWorkoutBurn} kcal</span>
+                </div>
+
+                <button
+                  onClick={logWorkout}
+                  className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-extrabold text-sm"
+                >
+                  ✓ Save Workout to Log
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: KPIs & HISTORY */}
+          {activeTab === 'kpis' && (
+            <div className="p-4 space-y-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase text-slate-400">March 1st Countdown</p>
+                    <h2 className="text-2xl font-black text-emerald-400">{daysLeft} Days Remaining</h2>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] text-slate-400">Current Weight</p>
+                    <p className="text-lg font-extrabold text-white">{profile.currentWeight.toFixed(1)} kg</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* 7-Day Calorie Bar Chart */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex justify-between items-center">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">7-Day Calorie Consistency</h3>
+                  <span className="text-[11px] text-slate-400">Goal: {profile.targetCalories}</span>
+                </div>
+                <div className="flex items-end justify-between gap-2 h-36 pt-4">
+                  {last7Days.map(day => {
+                    const heightPct = Math.min(100, Math.round((day.cals / (profile.targetCalories * 1.15)) * 100));
+                    const isOver = day.cals > profile.targetCalories;
+                    return (
+                      <button
+                        key={day.date}
+                        onClick={() => { setSelectedDate(day.date); setActiveTab('today'); }}
+                        className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end"
+                      >
+                        <span className="text-[9px] text-slate-400 font-semibold">{day.cals || ''}</span>
+                        <div className="w-full bg-slate-800/70 rounded-t-lg h-24 flex items-end overflow-hidden">
+                          <div
+                            className={`w-full rounded-t-lg transition-all ${
+                              day.cals === 0 ? 'bg-transparent' : isOver ? 'bg-rose-500' : 'bg-emerald-500'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        </div>
+                        <span className={`text-[11px] font-bold ${day.date === selectedDate ? 'text-emerald-400' : 'text-slate-400'}`}>
+                          {day.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-500 text-center">Tap any bar to view or edit that day's logs</p>
+              </div>
+            </div>
+          )}
+
+          {/* Weight Modal */}
+          {showWeightModal && (
+            <div className="fixed inset-0 bg-black/75 z-30 flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-xs space-y-4">
+                <h3 className="text-base font-bold text-white">Update Body Weight (kg)</h3>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={newWeightInput}
+                  onChange={(e) => setNewWeightInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-lg font-bold text-white text-center"
+                />
+                <div className="flex gap-2">
+                  <button onClick={() => setShowWeightModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancel</button>
+                  <button onClick={logNewWeight} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold">Save</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Bottom Navigation */}
+          <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-[#0b101d]/95 backdrop-blur-md border-t border-slate-800 px-3 py-2 flex justify-around z-20">
+            {[
+              { id: 'today', icon: '⚡', label: 'Today' },
+              { id: 'scan', icon: '📷', label: 'AI Scan' },
+              { id: 'workout', icon: '🏋️', label: 'Workout' },
+              { id: 'kpis', icon: '📊', label: 'KPIs' }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex flex-col items-center px-4 py-1.5 rounded-xl transition ${
+                  activeTab === tab.id ? 'bg-emerald-500/15 text-emerald-400' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span className="text-lg">{tab.icon}</span>
+                <span className="text-[11px] font-bold mt-0.5">{tab.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
